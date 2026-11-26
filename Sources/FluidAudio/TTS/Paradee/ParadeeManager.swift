@@ -31,8 +31,8 @@ public actor ParadeeManager {
     private let store: ParadeeModelStore
     /// BART G2P fallback bound to the store's models root (#1023).
     nonisolated let englishG2P: G2PModel
-    private let americanLexiconCache = LexiconAssetCache()
-    private let britishLexiconCache = LexiconAssetCache()
+    private let americanLexiconCache = JoinedLexiconAssetCache()
+    private let britishLexiconCache = JoinedLexiconAssetCache()
     private var americanPhonemizer: KokoroAneEnglishPhonemizer?
     private var britishPhonemizer: KokoroAneEnglishPhonemizer?
     private var englishFrontendReady = false
@@ -160,6 +160,8 @@ public actor ParadeeManager {
         await store.unload()
         americanPhonemizer = nil
         britishPhonemizer = nil
+        await americanLexiconCache.unload()
+        await britishLexiconCache.unload()
     }
 
     // MARK: - Helpers
@@ -253,8 +255,8 @@ public actor ParadeeManager {
     /// retried on the next call.
     private func ensurePhonemizer(british: Bool) async -> KokoroAneEnglishPhonemizer {
         if let cached = british ? britishPhonemizer : americanPhonemizer { return cached }
-        var lower: [String: [String]] = [:]
-        var caseSensitive: [String: [String]] = [:]
+        var lower: [String: String] = [:]
+        var caseSensitive: [String: String] = [:]
         var punctuation: Set<Character> = []
         var lexiconLoaded = false
         do {
@@ -278,7 +280,7 @@ public actor ParadeeManager {
                     + "using BART G2P only")
         }
         let phonemizer = KokoroAneEnglishPhonemizer(
-            wordToPhonemes: lower, caseSensitiveWordToPhonemes: caseSensitive,
+            joinedWordToPhonemes: lower, joinedCaseSensitiveWordToPhonemes: caseSensitive,
             allowedPunctuation: punctuation, british: british)
         if lexiconLoaded {
             if british {
