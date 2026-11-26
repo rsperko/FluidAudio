@@ -72,3 +72,65 @@ public actor LexiconAssetCache {
         (wordToPhonemes, caseSensitiveWordToPhonemes)
     }
 }
+
+/// The Misaki lexicon cache with each word's phoneme tokens joined into one
+/// string, for frontends that only ever read them joined (`KokoroAne`,
+/// `Paradee`). One string per word holds the lexicon in a fraction of the
+/// memory per-token arrays take, and `unload` releases it with its voice.
+public actor JoinedLexiconAssetCache {
+
+    private static let logger = AppLogger(category: "JoinedLexiconAssetCache")
+
+    private var wordToPhonemes: [String: String] = [:]
+    private var caseSensitiveWordToPhonemes: [String: String] = [:]
+    private var isLoaded = false
+
+    private struct CachePayload: Decodable {
+        let lower: [String: [String]]
+        let caseSensitive: [String: [String]]
+    }
+
+    public init() {}
+
+    /// Load `us_lexicon_cache.json` from `kokoroDirectory`, keeping only
+    /// `allowedTokens` and joining what is left of each entry. Throws if the
+    /// file is missing or unparseable.
+    public func ensureLoaded(kokoroDirectory: URL, allowedTokens: Set<String>) async throws {
+        if isLoaded && !caseSensitiveWordToPhonemes.isEmpty { return }
+
+        let cacheURL = kokoroDirectory.appendingPathComponent("us_lexicon_cache.json")
+        guard FileManager.default.fileExists(atPath: cacheURL.path) else {
+            throw TTSError.processingFailed("Missing lexicon cache (expected us_lexicon_cache.json)")
+        }
+
+        do {
+            let payload = try JSONDecoder().decode(CachePayload.self, from: Data(contentsOf: cacheURL))
+            func joined(_ tokens: [String]) -> String { tokens.lazy.filter { allowedTokens.contains($0) }.joined() }
+            let lower = payload.lower.mapValues(joined)
+            guard !lower.isEmpty else {
+                throw TTSError.processingFailed("us_lexicon_cache.json had no entries within the allowed token set")
+            }
+            wordToPhonemes = lower
+            caseSensitiveWordToPhonemes = payload.caseSensitive.mapValues(joined)
+            isLoaded = true
+            Self.logger.info("Loaded joined lexicon cache: \(lower.count) entries")
+        } catch let error as TTSError {
+            throw error
+        } catch {
+            unload()
+            throw TTSError.processingFailed("Failed to load lexicon cache: \(error.localizedDescription)")
+        }
+    }
+
+    /// Returns the lower-cased and case-sensitive maps, each word's phonemes joined.
+    public func lexicons() -> (word: [String: String], caseSensitive: [String: String]) {
+        (wordToPhonemes, caseSensitiveWordToPhonemes)
+    }
+
+    /// Releases the maps; the next `ensureLoaded` reads the file again.
+    public func unload() {
+        wordToPhonemes = [:]
+        caseSensitiveWordToPhonemes = [:]
+        isLoaded = false
+    }
+}

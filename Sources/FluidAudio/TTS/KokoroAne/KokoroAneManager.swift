@@ -48,7 +48,7 @@ public actor KokoroAneManager {
     /// failure doesn't pin the degraded G2P-only path for the session.
     private var englishPhonemizer: KokoroAneEnglishPhonemizer?
     private var englishCustomLexicon: [String: String] = [:]
-    private let englishLexiconCache = LexiconAssetCache()
+    private let englishLexiconCache = JoinedLexiconAssetCache()
     /// Set once ``prepareEnglishFrontend()`` has fetched and loaded the
     /// English G2P assets.
     private var englishFrontendReady = false
@@ -250,6 +250,7 @@ public actor KokoroAneManager {
     public func cleanup() async {
         await store.cleanup()
         englishPhonemizer = nil
+        await englishLexiconCache.unload()
     }
 
     // MARK: - Synthesis
@@ -474,8 +475,8 @@ public actor KokoroAneManager {
     private func ensureEnglishPhonemizer() async -> KokoroAneEnglishPhonemizer {
         if let cached = englishPhonemizer { return cached }
 
-        var lower: [String: [String]] = [:]
-        var caseSensitive: [String: [String]] = [:]
+        var lower: [String: String] = [:]
+        var caseSensitive: [String: String] = [:]
         var punctuation: Set<Character> = []
         var lexiconLoaded = false
 
@@ -502,8 +503,8 @@ public actor KokoroAneManager {
         }
 
         let phonemizer = KokoroAneEnglishPhonemizer(
-            wordToPhonemes: lower,
-            caseSensitiveWordToPhonemes: caseSensitive,
+            joinedWordToPhonemes: lower,
+            joinedCaseSensitiveWordToPhonemes: caseSensitive,
             customLexicon: englishCustomLexicon,
             allowedPunctuation: punctuation
         )

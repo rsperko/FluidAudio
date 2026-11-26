@@ -22,7 +22,7 @@ public actor ParadeeManager {
     private let logger = AppLogger(category: "ParadeeManager")
 
     private let store: ParadeeModelStore
-    private let englishLexiconCache = LexiconAssetCache()
+    private let englishLexiconCache = JoinedLexiconAssetCache()
     private var englishPhonemizer: KokoroAneEnglishPhonemizer?
     private var englishFrontendReady = false
 
@@ -99,6 +99,7 @@ public actor ParadeeManager {
     public func cleanup() async {
         await store.unload()
         englishPhonemizer = nil
+        await englishLexiconCache.unload()
     }
 
     // MARK: - Helpers
@@ -165,8 +166,8 @@ public actor ParadeeManager {
     /// G2P-only frontend so the lexicon is retried on the next call.
     private func ensureEnglishPhonemizer() async -> KokoroAneEnglishPhonemizer {
         if let cached = englishPhonemizer { return cached }
-        var lower: [String: [String]] = [:]
-        var caseSensitive: [String: [String]] = [:]
+        var lower: [String: String] = [:]
+        var caseSensitive: [String: String] = [:]
         var punctuation: Set<Character> = []
         var lexiconLoaded = false
         do {
@@ -184,7 +185,7 @@ public actor ParadeeManager {
             logger.warning("English lexicon unavailable (\(error.localizedDescription)); using BART G2P only")
         }
         let phonemizer = KokoroAneEnglishPhonemizer(
-            wordToPhonemes: lower, caseSensitiveWordToPhonemes: caseSensitive,
+            joinedWordToPhonemes: lower, joinedCaseSensitiveWordToPhonemes: caseSensitive,
             allowedPunctuation: punctuation)
         if lexiconLoaded {
             englishPhonemizer = phonemizer

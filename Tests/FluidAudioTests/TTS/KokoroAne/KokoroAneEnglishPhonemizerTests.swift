@@ -130,6 +130,17 @@ final class KokoroAneEnglishPhonemizerTests: XCTestCase {
         XCTAssertTrue(recorded.isEmpty, "initialisms must not reach BART G2P")
     }
 
+    func testALetterWhoseTokensWereAllFilteredOutStillFallsThroughToG2P() async throws {
+        var filtered = caseSensitive
+        filtered["B"] = []
+        let phonemizer = KokoroAneEnglishPhonemizer(
+            wordToPhonemes: lexicon, caseSensitiveWordToPhonemes: filtered, allowedPunctuation: punctuation)
+        let recorder = FallbackRecorder()
+        _ = try await phonemizer.phonemize("FBI") { await recorder.g2p($0) }
+        let recorded = await recorder.words
+        XCTAssertEqual(recorded, ["fbi"])
+    }
+
     func testKnownAcronymStaysLexiconBackedNotSpelled() async throws {
         // `OK` is a lexicon hit (2-5 all-caps) — it keeps its bundled shape
         // rather than spelling `O K`.

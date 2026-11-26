@@ -33,12 +33,12 @@ struct KokoroAneEnglishPhonemizer: Sendable {
 
     private static let logger = AppLogger(category: "KokoroAneEnglishPhonemizer")
 
-    /// Lower-cased word → ordered Misaki phoneme tokens (pre-filtered
+    /// Lower-cased word → its Misaki phoneme tokens joined (pre-filtered
     /// against the chain vocab at load time by `LexiconAssetCache`).
-    let wordToPhonemes: [String: [String]]
+    let wordToPhonemes: [String: String]
 
-    /// Original-case word → phoneme tokens (`"AI"`, `"iPhone"`, …).
-    let caseSensitiveWordToPhonemes: [String: [String]]
+    /// Original-case word → joined phoneme tokens (`"AI"`, `"iPhone"`, …).
+    let caseSensitiveWordToPhonemes: [String: String]
 
     /// Caller-supplied overrides (word → IPA string), checked before the
     /// Misaki lexicon. Exact spelling wins over the lower-cased form.
@@ -55,8 +55,21 @@ struct KokoroAneEnglishPhonemizer: Sendable {
         customLexicon: [String: String] = [:],
         allowedPunctuation: Set<Character> = []
     ) {
-        self.wordToPhonemes = wordToPhonemes
-        self.caseSensitiveWordToPhonemes = caseSensitiveWordToPhonemes
+        self.init(
+            joinedWordToPhonemes: wordToPhonemes.mapValues { $0.joined() },
+            joinedCaseSensitiveWordToPhonemes: caseSensitiveWordToPhonemes.mapValues { $0.joined() },
+            customLexicon: customLexicon,
+            allowedPunctuation: allowedPunctuation)
+    }
+
+    init(
+        joinedWordToPhonemes: [String: String],
+        joinedCaseSensitiveWordToPhonemes: [String: String],
+        customLexicon: [String: String] = [:],
+        allowedPunctuation: Set<Character> = []
+    ) {
+        self.wordToPhonemes = joinedWordToPhonemes
+        self.caseSensitiveWordToPhonemes = joinedCaseSensitiveWordToPhonemes
         self.customLexicon = customLexicon
         self.allowedPunctuation = allowedPunctuation
     }
@@ -229,7 +242,7 @@ struct KokoroAneEnglishPhonemizer: Sendable {
         else {
             return nil
         }
-        return phonemes.joined()
+        return phonemes
     }
 
     /// Try only a whole hyphenated stem's lexicon entries. Non-compound
@@ -346,7 +359,7 @@ struct KokoroAneEnglishPhonemizer: Sendable {
     /// returns `nil` if any letter is missing so the caller falls through
     /// to its normal fallback rather than emitting a partial word.
     private func spellAsLetterNames(_ word: String) -> String? {
-        EnglishInitialisms.spell(word) { caseSensitiveWordToPhonemes[$0] }
+        EnglishInitialisms.spell(word) { caseSensitiveWordToPhonemes[$0].flatMap { $0.isEmpty ? nil : [$0] } }
     }
 
     /// Typographic apostrophes that iOS smart punctuation and web/ebook
