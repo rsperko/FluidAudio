@@ -184,17 +184,16 @@ public struct KokoroAneSynthesizer {
         let audioArr = try outputArray(tailOut, key: "audio", stage: .tail)
         let samples = KokoroAneArrays.readFloats(audioArr)
 
-        var result = KokoroAneSynthesisResult(
+        return KokoroAneSynthesisResult(
             samples: samples,
             sampleRate: KokoroAneConstants.sampleRate,
             encoderTokens: tEnc,
             acousticFrames: tA,
             timings: timings,
             inputIds: inputIds,
-            predictedDurations: predDur
+            predictedDurations: predDur,
+            stepCheck: KokoroAneStepCheck.combined([post.check, aligned.check])
         )
-        result.stepCheck = KokoroAneStepCheck.combined([post.check, aligned.check])
-        return result
     }
 
     /// Run a checked stage and read its outputs, recovering any that come

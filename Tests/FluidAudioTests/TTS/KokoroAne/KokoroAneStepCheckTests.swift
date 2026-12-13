@@ -153,10 +153,9 @@ final class KokoroAneStepCheckTests: XCTestCase {
 
     func testChunkedResultsCombineTheirChecks() {
         func part(_ check: KokoroAneStepCheck?) -> KokoroAneSynthesisResult {
-            var result = KokoroAneSynthesisResult(
-                samples: [0.1], sampleRate: 24_000, encoderTokens: 1, acousticFrames: 1, timings: .init())
-            result.stepCheck = check
-            return result
+            KokoroAneSynthesisResult(
+                samples: [0.1], sampleRate: 24_000, encoderTokens: 1, acousticFrames: 1, timings: .init(),
+                stepCheck: check)
         }
         let rerun = KokoroAneStepCheck(outcome: .fixedByRerun, step: .alignment, outputs: [.en, .asr], zeroShare: 1)
         XCTAssertEqual(
