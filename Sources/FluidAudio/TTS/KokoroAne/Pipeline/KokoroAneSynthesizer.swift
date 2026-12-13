@@ -70,17 +70,20 @@ public struct KokoroAneSynthesizer {
         // ── 2: PostAlbert ────────────────────────────────────────────
         try Task.checkCancellation()
         let postModel = try await store.model(for: .postAlbert)
-        let postOut = try await predict(
-            stage: .postAlbert, model: postModel,
-            inputs: [
-                "bert_dur": bertDur,
-                "input_ids": inputIdsArr,
-                "style_s": styleSArr,
-                "speed": speedArr,
-                "attention_mask": attnMaskArr,
-            ],
-            timing: &timings.postAlbert
-        )
+        let post = try await checkedStage(.postAlbert) {
+            try await predict(
+                stage: .postAlbert, model: postModel,
+                inputs: [
+                    "bert_dur": bertDur,
+                    "input_ids": inputIdsArr,
+                    "style_s": styleSArr,
+                    "speed": speedArr,
+                    "attention_mask": attnMaskArr,
+                ],
+                timing: &timings.postAlbert
+            )
+        }
+        let postOut = post.provider
 
         // duration → pred_dur (int32, rounded, clamped ≥ 1)
         let duration = try outputArray(postOut, key: "duration", stage: .postAlbert)
@@ -93,8 +96,8 @@ public struct KokoroAneSynthesizer {
                 have: tA, cap: KokoroAneConstants.maxAcousticFrames)
         }
 
-        let dArr = try rebuild16(postOut, key: "d", stage: .postAlbert)
-        let tEnArr = try rebuild16(postOut, key: "t_en", stage: .postAlbert)
+        let dArr = post.arrays[0]
+        let tEnArr = post.arrays[1]
 
         // ── 3: Alignment ─────────────────────────────────────────────
         // Copied natively, like v3 (#1198): the `KokoroAlignment` graph traps in BNNS
@@ -102,9 +105,15 @@ public struct KokoroAneSynthesizer {
         // #1201). The copy gives the graph's output bit for bit.
         try Task.checkCancellation()
         let clock = ContinuousClock()
-        let alignStart = clock.now
-        let (enArr, asrArr) = try KokoroAneV3Alignment.expand(d: dArr, tEn: tEnArr, durations: predDur)
-        timings.alignment = milliseconds(alignStart.duration(to: clock.now))
+        let aligned = try await checkedStage(.alignment) {
+            let alignStart = clock.now
+            let (en, asr) = try KokoroAneV3Alignment.expand(d: dArr, tEn: tEnArr, durations: predDur)
+            timings.alignment += milliseconds(alignStart.duration(to: clock.now))
+            return try MLDictionaryFeatureProvider(
+                dictionary: ["en": MLFeatureValue(multiArray: en), "asr": MLFeatureValue(multiArray: asr)])
+        }
+        let enArr = aligned.arrays[0]
+        let asrArr = aligned.arrays[1]
 
         // ── 4: Prosody ───────────────────────────────────────────────
         try Task.checkCancellation()
@@ -175,7 +184,7 @@ public struct KokoroAneSynthesizer {
         let audioArr = try outputArray(tailOut, key: "audio", stage: .tail)
         let samples = KokoroAneArrays.readFloats(audioArr)
 
-        return KokoroAneSynthesisResult(
+        var result = KokoroAneSynthesisResult(
             samples: samples,
             sampleRate: KokoroAneConstants.sampleRate,
             encoderTokens: tEnc,
@@ -184,6 +193,44 @@ public struct KokoroAneSynthesizer {
             inputIds: inputIds,
             predictedDurations: predDur
         )
+        result.stepCheck = KokoroAneStepCheck.combined([post.check, aligned.check])
+        return result
+    }
+
+    /// Run a checked stage and read its outputs, recovering any that come
+    /// back empty: read again through the locked read, then run the stage
+    /// again. A stage still empty after both throws
+    /// ``KokoroAneError/emptyStageOutput(_:)``. `run` may be called twice.
+    static func checkedStage(
+        _ step: KokoroAneStepCheck.Step,
+        run: () async throws -> MLFeatureProvider
+    ) async throws -> (provider: MLFeatureProvider, arrays: [MLMultiArray], check: KokoroAneStepCheck) {
+        let outputs = step.outputs
+        let stage = step.stage
+        func isEmpty(_ array: MLMultiArray) -> Bool {
+            KokoroAneArrays.zeroShare(array) > KokoroAneArrays.emptyZeroShare
+        }
+        var provider = try await run()
+        var arrays = try outputs.map { try rebuild16(provider, key: $0.key, stage: stage) }
+        let shares = arrays.map(KokoroAneArrays.zeroShare)
+        let zeroShare = shares.max() ?? 0
+        let empty = Set(zip(outputs, shares).filter { $0.1 > KokoroAneArrays.emptyZeroShare }.map(\.0))
+        guard !empty.isEmpty else { return (provider, arrays, .notNeeded(zeroShare: zeroShare)) }
+        func check(_ outcome: KokoroAneStepCheck.Outcome) -> KokoroAneStepCheck {
+            KokoroAneStepCheck(outcome: outcome, step: step, outputs: empty, zeroShare: zeroShare)
+        }
+
+        for (index, output) in outputs.enumerated() where empty.contains(output) {
+            arrays[index] = try KokoroAneArrays.float16ArrayReadingLocked(
+                outputArray(provider, key: output.key, stage: stage))
+        }
+        if !arrays.contains(where: isEmpty) { return (provider, arrays, check(.fixedByReread)) }
+
+        try Task.checkCancellation()
+        provider = try await run()
+        arrays = try outputs.map { try rebuild16(provider, key: $0.key, stage: stage) }
+        guard !arrays.contains(where: isEmpty) else { throw KokoroAneError.emptyStageOutput(check(.fellBack)) }
+        return (provider, arrays, check(.fixedByRerun))
     }
 
     // MARK: - Helpers
@@ -217,7 +264,7 @@ public struct KokoroAneSynthesizer {
         let start = clock.now
         do {
             let out = try await model.prediction(from: provider)
-            timing = milliseconds(start.duration(to: clock.now))
+            timing += milliseconds(start.duration(to: clock.now))
             return out
         } catch let error as CancellationError {
             // Preserve cancellation semantics — don't bury it as a stage failure.
