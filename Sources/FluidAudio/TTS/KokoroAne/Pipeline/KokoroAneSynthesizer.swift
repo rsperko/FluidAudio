@@ -168,8 +168,8 @@ public struct KokoroAneSynthesizer {
     }
 
     /// Run a checked stage and read its outputs, recovering any that come
-    /// back empty: read again through the locked read, then run the stage
-    /// again. A stage still empty after both throws
+    /// back empty: read every output again through the locked read, then run
+    /// the stage again. A stage still empty after both throws
     /// ``KokoroAneError/emptyStageOutput(_:)``. `run` may be called twice.
     static func checkedStage(
         _ step: KokoroAneStepCheck.Step,
@@ -180,8 +180,8 @@ public struct KokoroAneSynthesizer {
         func isEmpty(_ array: MLMultiArray) -> Bool {
             KokoroAneArrays.zeroShare(array) > KokoroAneArrays.emptyZeroShare
         }
-        var provider = try await run()
-        var arrays = try outputs.map { try rebuild16(provider, key: $0.key, stage: stage) }
+        let provider = try await run()
+        let arrays = try outputs.map { try rebuild16(provider, key: $0.key, stage: stage) }
         let shares = arrays.map(KokoroAneArrays.zeroShare)
         let zeroShare = shares.max() ?? 0
         let empty = Set(zip(outputs, shares).filter { $0.1 > KokoroAneArrays.emptyZeroShare }.map(\.0))
@@ -190,17 +190,18 @@ public struct KokoroAneSynthesizer {
             KokoroAneStepCheck(outcome: outcome, step: step, outputs: empty, zeroShare: zeroShare)
         }
 
-        for (index, output) in outputs.enumerated() where empty.contains(output) {
-            arrays[index] = try KokoroAneArrays.float16ArrayReadingLocked(
-                outputArray(provider, key: output.key, stage: stage))
+        let reread = try outputs.compactMap {
+            try KokoroAneArrays.float16ArrayReadingLocked(outputArray(provider, key: $0.key, stage: stage))
         }
-        if !arrays.contains(where: isEmpty) { return (provider, arrays, check(.fixedByReread)) }
+        if reread.count == outputs.count, !reread.contains(where: isEmpty) {
+            return (provider, reread, check(.fixedByReread))
+        }
 
         try Task.checkCancellation()
-        provider = try await run()
-        arrays = try outputs.map { try rebuild16(provider, key: $0.key, stage: stage) }
-        guard !arrays.contains(where: isEmpty) else { throw KokoroAneError.emptyStageOutput(check(.fellBack)) }
-        return (provider, arrays, check(.fixedByRerun))
+        let rerun = try await run()
+        let rerunArrays = try outputs.map { try rebuild16(rerun, key: $0.key, stage: stage) }
+        guard !rerunArrays.contains(where: isEmpty) else { throw KokoroAneError.emptyStageOutput(check(.fellBack)) }
+        return (rerun, rerunArrays, check(.fixedByRerun))
     }
 
     // MARK: - Helpers
