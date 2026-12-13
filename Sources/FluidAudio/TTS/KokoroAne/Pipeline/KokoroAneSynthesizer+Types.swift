@@ -191,13 +191,15 @@ public struct KokoroAneSynthesisResult: Sendable {
 
 /// What the empty-output check found after PostAlbert and Alignment.
 ///
-/// Both stages run on the Neural Engine, and under load either has been seen
-/// to hand back outputs that are entirely zeros. The render that follows is
-/// speech of the right length that cannot be understood. The check counts
-/// exact zeros in `d`, `t_en`, `en` and `asr` (a whole output holds at most
-/// 0.3%); an output more than half zeros is read again through the locked
-/// read, then its stage is run again with the same inputs, and only then does
-/// synthesis throw ``KokoroAneError/emptyStageOutput(_:)``.
+/// Both stages run on the Neural Engine. Garbled renders reported in the
+/// field match one of them handing back outputs that are entirely zeros:
+/// zeroing those outputs renders speech of the right length that cannot be
+/// understood. The check counts exact zeros in `d`, `t_en`, `en` and `asr`
+/// (a whole output holds at most 0.3%). When an output is more than half
+/// zeros, the stage's outputs are read again through the locked read where
+/// that read can copy them, then the stage is run again with the same
+/// inputs, and only then does synthesis throw
+/// ``KokoroAneError/emptyStageOutput(_:)``.
 ///
 /// The value carries no text, so it can be recorded or counted as is.
 public struct KokoroAneStepCheck: Sendable, Hashable {
