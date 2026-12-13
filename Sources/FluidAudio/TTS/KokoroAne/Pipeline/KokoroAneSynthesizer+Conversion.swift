@@ -352,22 +352,26 @@ enum KokoroAneArrays {
 
     /// Copy a stage output into a Float16 array through `withUnsafeBytes`,
     /// the read CoreML locks, instead of `dataPointer`. `nil` for an output
-    /// that is not a compact Float16 or Float32 array, which this read cannot copy.
+    /// that is not a compact Float16 or Float32 array, or whose locked buffer
+    /// is missing or shorter than its elements, which this read cannot copy.
     static func float16ArrayReadingLocked(_ source: MLMultiArray) throws -> MLMultiArray? {
         guard isContiguous(source), source.dataType == .float16 || source.dataType == .float32 else { return nil }
         let total = source.count
+        let isFloat16 = source.dataType == .float16
+        let sourceBytes = total * (isFloat16 ? MemoryLayout<UInt16>.size : MemoryLayout<Float>.size)
         let dst = try makeArray(shape: source.shape.map(\.intValue), dataType: .float16)
-        source.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            if source.dataType == .float16 {
-                memcpy(dst.dataPointer, base, total * MemoryLayout<UInt16>.size)
+        let copied = source.withUnsafeBytes { bytes -> Bool in
+            guard let base = bytes.baseAddress, bytes.count >= sourceBytes else { return false }
+            if isFloat16 {
+                memcpy(dst.dataPointer, base, sourceBytes)
             } else {
                 convertF32toF16(
                     src: base.assumingMemoryBound(to: Float.self),
                     dst: dst.dataPointer.bindMemory(to: UInt16.self, capacity: total), count: total)
             }
+            return true
         }
-        return dst
+        return copied ? dst : nil
     }
 
     // MARK: - Output extraction
