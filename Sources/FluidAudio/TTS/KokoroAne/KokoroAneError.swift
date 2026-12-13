@@ -55,7 +55,7 @@ public enum KokoroAneError: Error, LocalizedError {
             let outputs = KokoroAneStepCheck.Output.allCases.filter(check.outputs.contains).map(\.key)
             return
                 "KokoroAne stage '\(check.step?.stage.rawValue ?? "unknown")' returned mostly zeros in "
-                + "\(outputs.joined(separator: ", ")) after reading again and running again."
+                + "\(outputs.joined(separator: ", ")) after running it again."
         case .audioConversionFailed(let detail):
             return "KokoroAne audio conversion failed: \(detail)"
         }

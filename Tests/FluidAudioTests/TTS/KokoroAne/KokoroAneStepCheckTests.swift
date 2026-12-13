@@ -152,7 +152,7 @@ final class KokoroAneStepCheckTests: XCTestCase {
             KokoroAneStepCheck(outcome: .fellBack, step: .alignment, outputs: [.asr, .en], zeroShare: 1))
         XCTAssertEqual(
             error.errorDescription,
-            "KokoroAne stage 'alignment' returned mostly zeros in en, asr after reading again and running again.")
+            "KokoroAne stage 'alignment' returned mostly zeros in en, asr after running it again.")
     }
 
     func testShapes() {
