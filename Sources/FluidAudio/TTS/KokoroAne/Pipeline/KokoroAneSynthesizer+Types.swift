@@ -84,7 +84,7 @@ public struct KokoroAneSynthesisResult: Sendable {
 
     /// What the empty-output check found after PostAlbert and Alignment.
     /// `nil` on the ANE-v3 pipeline, which this check does not cover.
-    public internal(set) var stepCheck: KokoroAneStepCheck?
+    public let stepCheck: KokoroAneStepCheck?
 
     /// True when every synthesized chunk used the ANE-v3 fast vocoder.
     public let usedFastVocoder: Bool
@@ -104,7 +104,8 @@ public struct KokoroAneSynthesisResult: Sendable {
         predictedDurations: [Int32] = [],
         normalizedText: String? = nil,
         phonemes: String = "",
-        usedFastVocoder: Bool = false
+        usedFastVocoder: Bool = false,
+        stepCheck: KokoroAneStepCheck? = nil
     ) {
         self.samples = samples
         self.sampleRate = sampleRate
@@ -116,6 +117,7 @@ public struct KokoroAneSynthesisResult: Sendable {
         self.phonemes = phonemes
         self.timings = timings
         self.usedFastVocoder = usedFastVocoder
+        self.stepCheck = stepCheck
     }
 
     /// Join per-chunk results in order: samples, ids and durations are
@@ -125,7 +127,7 @@ public struct KokoroAneSynthesisResult: Sendable {
     static func concatenating(_ parts: [KokoroAneSynthesisResult]) -> KokoroAneSynthesisResult {
         var timings = KokoroAneStageTimings()
         for part in parts { timings.add(part.timings) }
-        var result = KokoroAneSynthesisResult(
+        return KokoroAneSynthesisResult(
             samples: parts.flatMap(\.samples),
             sampleRate: parts.first?.sampleRate ?? KokoroAneConstants.sampleRate,
             encoderTokens: parts.reduce(0) { $0 + $1.encoderTokens },
@@ -133,10 +135,9 @@ public struct KokoroAneSynthesisResult: Sendable {
             timings: timings,
             inputIds: parts.flatMap(\.inputIds),
             predictedDurations: parts.flatMap(\.predictedDurations),
-            usedFastVocoder: !parts.isEmpty && parts.allSatisfy(\.usedFastVocoder)
+            usedFastVocoder: !parts.isEmpty && parts.allSatisfy(\.usedFastVocoder),
+            stepCheck: KokoroAneStepCheck.combined(parts.compactMap(\.stepCheck))
         )
-        result.stepCheck = KokoroAneStepCheck.combined(parts.compactMap(\.stepCheck))
-        return result
     }
 }
 
