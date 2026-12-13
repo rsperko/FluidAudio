@@ -352,8 +352,9 @@ enum KokoroAneArrays {
 
     /// Copy a stage output into a Float16 array through `withUnsafeBytes`,
     /// the read CoreML locks, instead of `dataPointer`. `nil` for an output
-    /// that is not a compact Float16 or Float32 array, or whose locked buffer
-    /// is missing or shorter than its elements, which this read cannot copy.
+    /// that is not a compact Float16 or Float32 array, which this read cannot
+    /// copy. CoreML sizes the locked buffer of a compact array to its
+    /// elements; a missing or shorter one is refused rather than read past.
     static func float16ArrayReadingLocked(_ source: MLMultiArray) throws -> MLMultiArray? {
         guard isContiguous(source), source.dataType == .float16 || source.dataType == .float32 else { return nil }
         let total = source.count
