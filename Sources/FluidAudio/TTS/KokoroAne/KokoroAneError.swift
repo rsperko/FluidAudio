@@ -15,6 +15,7 @@ public enum KokoroAneError: Error, LocalizedError {
     case predictionFailed(stage: String, underlying: Error)
     case unexpectedOutputShape(stage: String, expected: String, got: String)
     case nonFiniteModelOutput(stage: String, output: String)
+    case emptyStageOutput(KokoroAneStepCheck)
     case audioConversionFailed(String)
 
     public var errorDescription: String? {
@@ -50,6 +51,11 @@ public enum KokoroAneError: Error, LocalizedError {
                 "KokoroAne stage '\(stage)' returned non-finite values in '\(output)'. "
                 + "The CoreML runtime mis-executed the model on this OS (seen on iOS 27 betas, "
                 + "see FluidAudio issue #738)."
+        case .emptyStageOutput(let check):
+            let outputs = KokoroAneStepCheck.Output.allCases.filter(check.outputs.contains).map(\.key)
+            return
+                "KokoroAne stage '\(check.step?.stage.rawValue ?? "unknown")' returned mostly zeros in "
+                + "\(outputs.joined(separator: ", ")) after reading again and running again."
         case .audioConversionFailed(let detail):
             return "KokoroAne audio conversion failed: \(detail)"
         }

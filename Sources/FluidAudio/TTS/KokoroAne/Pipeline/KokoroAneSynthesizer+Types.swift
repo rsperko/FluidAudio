@@ -82,6 +82,10 @@ public struct KokoroAneSynthesisResult: Sendable {
     /// Per-stage timings.
     public let timings: KokoroAneStageTimings
 
+    /// What the empty-output check found after PostAlbert and Alignment.
+    /// `nil` on the ANE-v3 pipeline, which this check does not cover.
+    public internal(set) var stepCheck: KokoroAneStepCheck?
+
     /// True when every synthesized chunk used the ANE-v3 fast vocoder.
     public let usedFastVocoder: Bool
 
@@ -121,7 +125,7 @@ public struct KokoroAneSynthesisResult: Sendable {
     static func concatenating(_ parts: [KokoroAneSynthesisResult]) -> KokoroAneSynthesisResult {
         var timings = KokoroAneStageTimings()
         for part in parts { timings.add(part.timings) }
-        return KokoroAneSynthesisResult(
+        var result = KokoroAneSynthesisResult(
             samples: parts.flatMap(\.samples),
             sampleRate: parts.first?.sampleRate ?? KokoroAneConstants.sampleRate,
             encoderTokens: parts.reduce(0) { $0 + $1.encoderTokens },
@@ -131,6 +135,122 @@ public struct KokoroAneSynthesisResult: Sendable {
             predictedDurations: parts.flatMap(\.predictedDurations),
             usedFastVocoder: !parts.isEmpty && parts.allSatisfy(\.usedFastVocoder)
         )
+        result.stepCheck = KokoroAneStepCheck.combined(parts.compactMap(\.stepCheck))
+        return result
+    }
+}
+
+/// What the empty-output check found after PostAlbert and Alignment.
+///
+/// Both stages run on the Neural Engine, and under load either has been seen
+/// to hand back outputs that are entirely zeros. The render that follows is
+/// speech of the right length that cannot be understood. The check counts
+/// exact zeros in `d`, `t_en`, `en` and `asr` (a whole output holds at most
+/// 0.3%); an output more than half zeros is read again through the locked
+/// read, then its stage is run again with the same inputs, and only then does
+/// synthesis throw ``KokoroAneError/emptyStageOutput(_:)``.
+///
+/// The value carries no text, so it can be recorded or counted as is.
+public struct KokoroAneStepCheck: Sendable, Hashable {
+    /// How the render ended up, from least to most severe.
+    public enum Outcome: Int, Sendable, Hashable, Comparable, CaseIterable {
+        /// Every checked output was whole on the first read.
+        case notNeeded
+        /// Reading the same output again returned it whole.
+        case fixedByReread
+        /// Running the stage again with the same inputs returned it whole.
+        case fixedByRerun
+        /// The stage stayed empty, so synthesis threw instead of rendering.
+        case fellBack
+
+        public static func < (lhs: Outcome, rhs: Outcome) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    /// The stage whose outputs are checked.
+    public enum Step: Sendable, Hashable, CaseIterable {
+        case postAlbert
+        case alignment
+
+        /// The checked outputs, first and second.
+        public var outputs: [Output] {
+            switch self {
+            case .postAlbert: return [.d, .tEn]
+            case .alignment: return [.en, .asr]
+            }
+        }
+
+        var stage: KokoroAneStage {
+            switch self {
+            case .postAlbert: return .postAlbert
+            case .alignment: return .alignment
+            }
+        }
+    }
+
+    /// A checked stage output.
+    public enum Output: Sendable, Hashable, CaseIterable {
+        case d
+        case tEn
+        case en
+        case asr
+
+        var key: String {
+            switch self {
+            case .d: return "d"
+            case .tEn: return "t_en"
+            case .en: return "en"
+            case .asr: return "asr"
+            }
+        }
+    }
+
+    /// Which of a stage's outputs came back empty.
+    public enum Shape: Sendable, Hashable, CaseIterable {
+        /// Both outputs: `d` and `t_en`, or `en` and `asr`. Rhythm and pitch
+        /// are lost along with the words.
+        case a
+        /// The second output alone: `t_en` or `asr`. Pauses survive, words do not.
+        case b
+        /// The first output alone: `d` or `en`. Not seen so far.
+        case firstOutputOnly
+    }
+
+    public let outcome: Outcome
+    /// The stage that came back empty; `nil` when the check was not needed.
+    public let step: Step?
+    /// The outputs of ``step`` that came back empty on the first read.
+    public let outputs: Set<Output>
+    /// The highest share of exact zeros among the checked outputs on the
+    /// first read, from 0 to 1.
+    public let zeroShare: Double
+
+    public init(outcome: Outcome, step: Step?, outputs: Set<Output>, zeroShare: Double) {
+        self.outcome = outcome
+        self.step = step
+        self.outputs = outputs
+        self.zeroShare = zeroShare
+    }
+
+    public static func notNeeded(zeroShare: Double) -> KokoroAneStepCheck {
+        KokoroAneStepCheck(outcome: .notNeeded, step: nil, outputs: [], zeroShare: zeroShare)
+    }
+
+    public var shape: Shape? {
+        guard let step, !outputs.isEmpty else { return nil }
+        let (first, second) = (step.outputs[0], step.outputs[1])
+        switch (outputs.contains(first), outputs.contains(second)) {
+        case (true, true): return .a
+        case (false, true): return .b
+        default: return .firstOutputOnly
+        }
+    }
+
+    /// One check for several: the first of the most severe, or, when none was
+    /// needed, the highest zero share seen. `nil` when there is nothing to combine.
+    public static func combined(_ checks: [KokoroAneStepCheck]) -> KokoroAneStepCheck? {
+        guard let worst = checks.map(\.outcome).max() else { return nil }
+        guard worst == .notNeeded else { return checks.first { $0.outcome == worst } }
+        return .notNeeded(zeroShare: checks.map(\.zeroShare).max() ?? 0)
     }
 }
 

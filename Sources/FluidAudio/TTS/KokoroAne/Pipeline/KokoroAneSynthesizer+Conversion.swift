@@ -195,6 +195,45 @@ enum KokoroAneArrays {
         return try int32Array(shape: [1, length], from: [Int32](repeating: 1, count: length))
     }
 
+    // MARK: - Empty outputs
+
+    /// Zero share above which a stage output counts as empty. Whole outputs of
+    /// PostAlbert and Alignment hold at most 0.3% exact zeros.
+    static let emptyZeroShare = 0.5
+
+    /// Share of a Float16 array's elements that are exactly zero, either sign.
+    static func zeroShare(_ array: MLMultiArray) -> Double {
+        let count = array.count
+        guard count > 0, array.dataType == .float16, isContiguous(array) else { return 0 }
+        let bits = UnsafeBufferPointer(
+            start: array.dataPointer.bindMemory(to: UInt16.self, capacity: count), count: count)
+        var zeros = 0
+        for value in bits where value & 0x7FFF == 0 { zeros += 1 }
+        return Double(zeros) / Double(count)
+    }
+
+    /// Copy a stage output into a Float16 array through `withUnsafeBytes`,
+    /// the read CoreML locks, instead of `dataPointer`.
+    static func float16ArrayReadingLocked(_ source: MLMultiArray) throws -> MLMultiArray {
+        let total = source.count
+        let dst = try makeArray(shape: source.shape.map(\.intValue), dataType: .float16)
+        guard isContiguous(source), source.dataType == .float16 || source.dataType == .float32 else {
+            genericCopy(source, into: dst, count: total)
+            return dst
+        }
+        source.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            if source.dataType == .float16 {
+                memcpy(dst.dataPointer, base, total * MemoryLayout<UInt16>.size)
+            } else {
+                convertF32toF16(
+                    src: base.assumingMemoryBound(to: Float.self),
+                    dst: dst.dataPointer.bindMemory(to: UInt16.self, capacity: total), count: total)
+            }
+        }
+        return dst
+    }
+
     // MARK: - Output extraction
 
     /// Read a Float32 MLMultiArray output into a Swift `[Float]` (flat).
