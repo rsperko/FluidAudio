@@ -168,9 +168,10 @@ public struct KokoroAneSynthesizer {
     }
 
     /// Run a checked stage and read its outputs, recovering any that come
-    /// back empty: read every output again through the locked read, then run
-    /// the stage again. A stage still empty after both throws
-    /// ``KokoroAneError/emptyStageOutput(_:)``. `run` may be called twice.
+    /// back empty: read every output again through the locked read where that
+    /// read can copy them all, then run the stage again. A stage still empty
+    /// after both throws ``KokoroAneError/emptyStageOutput(_:)``. `run` may be
+    /// called twice.
     static func checkedStage(
         _ step: KokoroAneStepCheck.Step,
         run: () async throws -> MLFeatureProvider
