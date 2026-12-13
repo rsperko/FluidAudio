@@ -1,6 +1,7 @@
 import Foundation
 
-/// Per-stage wall-clock timings (milliseconds) for one synthesis call.
+/// Per-stage wall-clock timings (milliseconds) for one synthesis call. A
+/// stage the empty step result check ran again reports both runs.
 public struct KokoroAneStageTimings: Sendable, Equatable {
     public var albert: Double = 0
     public var postAlbert: Double = 0
