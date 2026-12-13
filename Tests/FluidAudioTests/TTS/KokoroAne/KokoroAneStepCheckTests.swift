@@ -13,31 +13,53 @@ final class KokoroAneStepCheckTests: XCTestCase {
     }
 
     private static func whole() throws -> MLMultiArray {
-        try output((0..<64).map { Float($0 % 7) - 2.5 })
+        try output(wholeValues)
     }
 
     private static func empty() throws -> MLMultiArray {
         try output([Float](repeating: 0, count: 64))
     }
 
-    /// Serves each output's reads in turn, so a test can empty the first read
-    /// and not the next.
-    private final class Reads: NSObject, MLFeatureProvider {
-        private var reads: [String: [MLMultiArray]]
+    private static let wholeValues = (0..<64).map { Float($0 % 7) - 2.5 }
 
-        init(_ reads: [String: [MLMultiArray]]) { self.reads = reads }
+    /// A stride-padded Float16 output, which the locked read cannot copy.
+    private static func strided() throws -> MLMultiArray {
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: 128 * 2, alignment: 64)
+        buffer.initializeMemory(as: UInt8.self, repeating: 0, count: 128 * 2)
+        return try MLMultiArray(
+            dataPointer: buffer, shape: [1, 4, 16], dataType: .float16, strides: [128, 32, 1],
+            deallocator: { $0.deallocate() })
+    }
 
-        var featureNames: Set<String> { Set(reads.keys) }
+    /// Hands back the same output arrays on every read, writing whole values
+    /// into the outputs named in `lateWrites` only on their second read: an
+    /// output that was not in place when first read.
+    private final class Outputs: NSObject, MLFeatureProvider {
+        private let arrays: [String: MLMultiArray]
+        private let lateWrites: Set<String>
+        private var reads: [String: Int] = [:]
+
+        init(_ arrays: [String: MLMultiArray], lateWrites: Set<String> = []) {
+            self.arrays = arrays
+            self.lateWrites = lateWrites
+        }
+
+        var featureNames: Set<String> { Set(arrays.keys) }
 
         func featureValue(for featureName: String) -> MLFeatureValue? {
-            guard let queue = reads[featureName], let next = queue.first else { return nil }
-            if queue.count > 1 { reads[featureName] = Array(queue.dropFirst()) }
-            return MLFeatureValue(multiArray: next)
+            guard let array = arrays[featureName] else { return nil }
+            reads[featureName, default: 0] += 1
+            if reads[featureName] == 2, lateWrites.contains(featureName) {
+                for (index, value) in KokoroAneStepCheckTests.wholeValues.enumerated() {
+                    array[index] = NSNumber(value: value)
+                }
+            }
+            return MLFeatureValue(multiArray: array)
         }
     }
 
     private struct Run {
-        var providers: [Reads]
+        var providers: [Outputs]
         var count = 0
 
         mutating func next() -> MLFeatureProvider {
@@ -58,42 +80,40 @@ final class KokoroAneStepCheckTests: XCTestCase {
         XCTAssertFalse(KokoroAneArrays.zeroShare(try Self.output(half)) > KokoroAneArrays.emptyZeroShare)
     }
 
-    func testTheLockedReadCopiesFloat16AndFloat32Outputs() throws {
+    func testTheLockedReadCopiesCompactFloat16AndFloat32OutputsOnly() throws {
         let source = try Self.whole()
-        XCTAssertEqual(
-            KokoroAneArrays.readFloats(try KokoroAneArrays.float16ArrayReadingLocked(source)),
-            KokoroAneArrays.readFloats(source))
+        let copy = try XCTUnwrap(KokoroAneArrays.float16ArrayReadingLocked(source))
+        XCTAssertEqual(KokoroAneArrays.readFloats(copy), Self.wholeValues)
         let values = (0..<8).map { Float($0) - 3.5 }
         let float32 = try KokoroAneArrays.float32Array(shape: [1, 2, 4], from: values)
-        let copy = try KokoroAneArrays.float16ArrayReadingLocked(float32)
-        XCTAssertEqual(copy.dataType, .float16)
-        XCTAssertEqual(KokoroAneArrays.readFloats(copy), values)
+        let converted = try XCTUnwrap(KokoroAneArrays.float16ArrayReadingLocked(float32))
+        XCTAssertEqual(converted.dataType, .float16)
+        XCTAssertEqual(KokoroAneArrays.readFloats(converted), values)
+        XCTAssertNil(try KokoroAneArrays.float16ArrayReadingLocked(try Self.strided()))
     }
 
     func testWholeOutputsNeedNothing() async throws {
-        var run = Run(providers: [Reads(["en": [try Self.whole()], "asr": [try Self.whole()]])])
+        var run = Run(providers: [Outputs(["en": try Self.whole(), "asr": try Self.whole()])])
         let checked = try await KokoroAneSynthesizer.checkedStage(.alignment) { run.next() }
         XCTAssertEqual(run.count, 1)
         XCTAssertEqual(checked.check, .notNeeded(zeroShare: 0))
         XCTAssertNil(checked.check.shape)
     }
 
-    func testAnOutputWholeOnTheSecondReadIsFixedByReread() async throws {
-        var run = Run(providers: [
-            Reads(["en": [try Self.whole()], "asr": [try Self.empty(), try Self.whole()]])
-        ])
+    func testAnOutputInPlaceByTheSecondReadIsFixedByReread() async throws {
+        var run = Run(providers: [Outputs(["en": try Self.whole(), "asr": try Self.empty()], lateWrites: ["asr"])])
         let checked = try await KokoroAneSynthesizer.checkedStage(.alignment) { run.next() }
         XCTAssertEqual(run.count, 1)
         XCTAssertEqual(
             checked.check, KokoroAneStepCheck(outcome: .fixedByReread, step: .alignment, outputs: [.asr], zeroShare: 1))
         XCTAssertEqual(checked.check.shape, .b)
-        XCTAssertEqual(KokoroAneArrays.readFloats(checked.arrays[1]), KokoroAneArrays.readFloats(try Self.whole()))
+        XCTAssertEqual(checked.arrays.map(KokoroAneArrays.readFloats), [Self.wholeValues, Self.wholeValues])
     }
 
     func testAStageWholeOnTheSecondRunIsFixedByRerun() async throws {
         var run = Run(providers: [
-            Reads(["en": [try Self.empty()], "asr": [try Self.empty()]]),
-            Reads(["en": [try Self.whole()], "asr": [try Self.whole()]]),
+            Outputs(["en": try Self.empty(), "asr": try Self.empty()]),
+            Outputs(["en": try Self.whole(), "asr": try Self.whole()]),
         ])
         let checked = try await KokoroAneSynthesizer.checkedStage(.alignment) { run.next() }
         XCTAssertEqual(run.count, 2)
@@ -101,11 +121,21 @@ final class KokoroAneStepCheckTests: XCTestCase {
             checked.check,
             KokoroAneStepCheck(outcome: .fixedByRerun, step: .alignment, outputs: [.en, .asr], zeroShare: 1))
         XCTAssertEqual(checked.check.shape, .a)
-        XCTAssertFalse(checked.arrays.contains { KokoroAneArrays.zeroShare($0) > 0 })
+        XCTAssertEqual(checked.arrays.map(KokoroAneArrays.readFloats), [Self.wholeValues, Self.wholeValues])
+    }
+
+    func testAnOutputTheLockedReadCannotCopyIsRunAgainRatherThanReadAgain() async throws {
+        var run = Run(providers: [
+            Outputs(["d": try Self.whole(), "t_en": try Self.strided()], lateWrites: ["t_en"]),
+            Outputs(["d": try Self.whole(), "t_en": try Self.whole()]),
+        ])
+        let checked = try await KokoroAneSynthesizer.checkedStage(.postAlbert) { run.next() }
+        XCTAssertEqual(run.count, 2)
+        XCTAssertEqual(checked.check.outcome, .fixedByRerun)
     }
 
     func testAStageStillEmptyAfterARerunFallsBack() async throws {
-        var run = Run(providers: [Reads(["d": [try Self.whole()], "t_en": [try Self.empty()]])])
+        var run = Run(providers: [Outputs(["d": try Self.whole(), "t_en": try Self.empty()])])
         do {
             _ = try await KokoroAneSynthesizer.checkedStage(.postAlbert) { run.next() }
             XCTFail("Expected emptyStageOutput")

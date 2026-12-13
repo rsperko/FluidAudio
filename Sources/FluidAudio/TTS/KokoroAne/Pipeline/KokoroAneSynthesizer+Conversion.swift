@@ -351,14 +351,12 @@ enum KokoroAneArrays {
     }
 
     /// Copy a stage output into a Float16 array through `withUnsafeBytes`,
-    /// the read CoreML locks, instead of `dataPointer`.
-    static func float16ArrayReadingLocked(_ source: MLMultiArray) throws -> MLMultiArray {
+    /// the read CoreML locks, instead of `dataPointer`. `nil` for an output
+    /// that is not a compact Float16 or Float32 array, which this read cannot copy.
+    static func float16ArrayReadingLocked(_ source: MLMultiArray) throws -> MLMultiArray? {
+        guard isContiguous(source), source.dataType == .float16 || source.dataType == .float32 else { return nil }
         let total = source.count
         let dst = try makeArray(shape: source.shape.map(\.intValue), dataType: .float16)
-        guard isContiguous(source), source.dataType == .float16 || source.dataType == .float32 else {
-            genericCopy(source, into: dst, count: total)
-            return dst
-        }
         source.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
             if source.dataType == .float16 {
