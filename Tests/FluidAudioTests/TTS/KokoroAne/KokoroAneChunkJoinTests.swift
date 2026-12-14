@@ -18,7 +18,8 @@ final class KokoroAneChunkJoinTests: XCTestCase {
         return KokoroAneSynthesisResult(
             samples: samples, sampleRate: 24_000, encoderTokens: durations.count, acousticFrames: levels.count,
             timings: KokoroAneStageTimings(), inputIds: Array(repeating: 0, count: durations.count),
-            predictedDurations: durations, normalizedText: "text", phonemes: "ab", usedFastVocoder: true)
+            predictedDurations: durations, normalizedText: "text", phonemes: "ab", usedFastVocoder: true,
+            stepCheck: .notNeeded(zeroShare: 0.002))
     }
 
     func testDropsSilentBosFramesAndKeepsTheOnset() {
@@ -34,6 +35,7 @@ final class KokoroAneChunkJoinTests: XCTestCase {
         XCTAssertEqual(trimmed.normalizedText, "text")
         XCTAssertEqual(trimmed.phonemes, "ab")
         XCTAssertTrue(trimmed.usedFastVocoder)
+        XCTAssertEqual(trimmed.stepCheck, original.stepCheck)
     }
 
     func testNeverDropsPastTheBosDuration() {

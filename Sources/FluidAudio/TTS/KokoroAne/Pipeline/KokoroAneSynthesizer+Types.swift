@@ -166,7 +166,7 @@ public struct KokoroAneSynthesisResult: Sendable {
             samples: Array(samples[(dropped * samplesPerFrame)...]), sampleRate: sampleRate,
             encoderTokens: encoderTokens, acousticFrames: acousticFrames - dropped, timings: timings,
             inputIds: inputIds, predictedDurations: durations, normalizedText: normalizedText, phonemes: phonemes,
-            usedFastVocoder: usedFastVocoder)
+            usedFastVocoder: usedFastVocoder, stepCheck: stepCheck)
     }
 
     /// Join per-chunk results in order: samples, ids and durations are
@@ -192,10 +192,11 @@ public struct KokoroAneSynthesisResult: Sendable {
 
 /// What the empty-output check found after PostAlbert and Alignment.
 ///
-/// Both stages run on the Neural Engine. Garbled renders reported in the
-/// field match one of them handing back outputs that are entirely zeros:
-/// zeroing those outputs renders speech of the right length that cannot be
-/// understood. The check counts exact zeros in `d`, `t_en`, `en` and `asr`
+/// Garbled renders reported in the field, while both stages ran on the
+/// Neural Engine, match one of them handing back outputs that are entirely
+/// zeros: zeroing those outputs renders speech of the right length that
+/// cannot be understood. The shipped presets now run PostAlbert on the CPU
+/// and Alignment is copied natively; the check still covers both. The check counts exact zeros in `d`, `t_en`, `en` and `asr`
 /// (a whole output holds at most 0.3%). When an output is more than half
 /// zeros, the stage's outputs are read again through the locked read where
 /// that read can copy them, then the stage is run again with the same
