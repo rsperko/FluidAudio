@@ -12,8 +12,18 @@ id<MLFeatureProvider> _Nullable FACatchingPrediction(
             *error = [NSError errorWithDomain:FACoreMLExceptionErrorDomain
                                          code:1
                                      userInfo:@{
-                                         FACoreMLExceptionNameKey : exception.name,
-                                         NSLocalizedDescriptionKey : exception.reason ?: exception.name,
+                                         FACoreMLExceptionNameKey : exception.name ?: @"NSException",
+                                         NSLocalizedDescriptionKey : exception.reason ?: exception.name ?: @"NSException",
+                                     }];
+        }
+        return nil;
+    } @catch (id thrown) {
+        if (error) {
+            *error = [NSError errorWithDomain:FACoreMLExceptionErrorDomain
+                                         code:1
+                                     userInfo:@{
+                                         FACoreMLExceptionNameKey : NSStringFromClass([thrown class]) ?: @"id",
+                                         NSLocalizedDescriptionKey : [thrown description] ?: @"Core ML threw an object",
                                      }];
         }
         return nil;
