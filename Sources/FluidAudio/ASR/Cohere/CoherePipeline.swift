@@ -1622,10 +1622,9 @@ public actor CoherePipeline {
         }
     }
 
-    private static func encodeWindow(
-        paddedMel: [[Float]], featureLength: Int, encoder: MLModel, model: CohereAsrConfig.Model,
-        keepAlignmentInputs: Bool
-    ) throws -> EncoderOutput {
+    static func encoderInputs(
+        paddedMel: [[Float]], featureLength: Int
+    ) throws -> (provider: MLFeatureProvider, mel: MLMultiArray) {
         let nMels = CohereAsrConfig.numMelBins
         let nFrames = 3_500
 
@@ -1644,10 +1643,18 @@ public actor CoherePipeline {
             "input_features": MLFeatureValue(multiArray: mel),
             "feature_length": MLFeatureValue(multiArray: featLen),
         ])
+        return (provider, mel)
+    }
+
+    private static func encodeWindow(
+        paddedMel: [[Float]], featureLength: Int, encoder: MLModel, model: CohereAsrConfig.Model,
+        keepAlignmentInputs: Bool
+    ) throws -> EncoderOutput {
+        let (provider, mel) = try encoderInputs(paddedMel: paddedMel, featureLength: featureLength)
         // The outputs are read inside the pool that ran the prediction, see
         // `decodeCacheExternal` (#1245).
         let (hidden, alignmentInputs) = try autoreleasepool { () throws -> (MLMultiArray, AlignmentInputs?) in
-            let out = try encoder.prediction(from: provider)
+            let out = try encoder.checkedPrediction(from: provider)
             guard let hidden = out.featureValue(for: "hidden_states")?.multiArrayValue else {
                 throw CohereAsrError.encodingFailed("Encoder output missing 'hidden_states'")
             }
@@ -1742,7 +1749,7 @@ public actor CoherePipeline {
         // The head's outputs are copied out inside the pool that ran the
         // prediction, see `decodeCacheExternal` (#1245).
         let (ctcLogits, boundaryLogits, melFrames) = try autoreleasepool { () throws -> ([Float], [Float], Int) in
-            let out = try alignment.head.prediction(from: provider)
+            let out = try alignment.head.checkedPrediction(from: provider)
             guard let ctc = out.featureValue(for: "word_timestamp_logits")?.multiArrayValue,
                 let boundary = out.featureValue(for: "word_boundary_logits")?.multiArrayValue
             else {
@@ -2052,7 +2059,7 @@ public actor CoherePipeline {
                 if let state = pingPong, let mask = staticSelfMask {
                     Self.fill(mask, range: step..<(step + 1), with: 0)
                     let parity = step & 1
-                    out = try decoder.prediction(from: state.providers[parity], options: state.options[parity])
+                    out = try decoder.checkedPrediction(from: state.providers[parity], options: state.options[parity])
                     // `outputBackings` is a request: when Core ML cannot write an output
                     // into the given array it allocates its own, and the next step would
                     // read a bank that was never written. Check every cache output landed
@@ -2104,7 +2111,7 @@ public actor CoherePipeline {
                     // Each step autoreleases IOSurface-backed outputs (the logits and
                     // 2·L cache tensors); without draining them per step a long run
                     // exhausts IOSurface allocation after a few thousand steps (#1237).
-                    out = try decoder.prediction(from: provider)
+                    out = try decoder.checkedPrediction(from: provider)
                     for i in 0..<numLayers {
                         guard
                             let kOut = out.featureValue(for: kOutNames[i])?.multiArrayValue,

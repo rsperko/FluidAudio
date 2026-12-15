@@ -1,0 +1,4 @@
+module CoreMLExceptionCatcher {
+    header "CoreMLExceptionCatcher.h"
+    export *
+}

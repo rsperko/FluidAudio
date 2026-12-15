@@ -27,6 +27,7 @@ let package = Package(
             dependencies: [
                 "FastClusterWrapper",
                 "MachTaskSelfWrapper",
+                "CoreMLExceptionCatcher",
                 // The prebuilt xcframework has no visionOS or tvOS slice.
                 .target(name: "NemoTextProcessing", condition: .when(platforms: [.macOS, .iOS, .macCatalyst])),
                 "LuxTtsG2pResources",
@@ -67,6 +68,12 @@ let package = Package(
             name: "MachTaskSelfWrapper",
             path: "Sources/MachTaskSelfWrapper",
             publicHeadersPath: "include"
+        ),
+        .target(
+            name: "CoreMLExceptionCatcher",
+            path: "Sources/CoreMLExceptionCatcher",
+            publicHeadersPath: "include",
+            linkerSettings: [.linkedFramework("CoreML")]
         ),
         .executableTarget(
             name: "FluidAudioCLI",
